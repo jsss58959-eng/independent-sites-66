@@ -1,0 +1,62 @@
+name: Verify and package 66 standalone sites
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Rebuild all websites and check paths, hashes and sitemaps
+        run: |
+          python3 assemble.py
+          for script in output/source/*/assets/client.js; do node --check "$script"; done
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          path = Path('output/downloads')
+          packs = list(path.glob("*.github.io.zip"))
+          assert len(packs) == 66
+          with ZipFile(path/'Standalone-66.zip') as z:
+              for pack in packs:
+                  assert z.read(pack.name) == pack.read_bytes()
+          print("66 separate archives validated.")
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Individual-website-archives
+          path: |
+            output/downloads/*.github.io.zip
+            output/downloads/Sites.csv
+          if-no-files-found: error
+          compression-level: 0
+  downloads:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Publish the 66 individual downloads and the full collection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 assemble.py
+          gh release create sites-v1 output/downloads/* \
+            --target "$GITHUB_SHA" \
+            --title "66 standalone websites · Spreadsheet 2027 and QC" \
+            --notes "Each ZIP named after a proposed hostname contains one complete static site. Standalone-66.zip contains all 66 ZIPs and a CSV inventory. These downloads do not register or publish a github.io address. Use only a Pages owner you control."
+          gh release view sites-v1 --json assets --jq '.assets | length' | grep -x 68
+
